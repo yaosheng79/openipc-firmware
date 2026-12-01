@@ -20,7 +20,7 @@ case "$ACTION" in
 		# being the device -- has no DHCP server across the cable, and
 		# udhcpc's leasefail would hand it the camera's ipaddr.
 		case "$(readlink "/sys/class/net/$MDEV/device/driver")" in
-			*/rndis_host | */cdc_ether | */cdc_ncm) ;;
+			*/rndis_host | */cdc_ether | */cdc_ncm | */r8152) ;;
 			*) exit 0 ;;
 		esac
 		# In the background: mdev waits for its helper, and udhcpc tries

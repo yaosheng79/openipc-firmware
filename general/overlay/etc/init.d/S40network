@@ -3,6 +3,20 @@ dev=$(fw_printenv -n wlandev)
 mac=$(fw_printenv -n wlanmac)
 net=$(fw_printenv -n netaddr_fallback)
 
+# Return the interface name of the first USB ethernet adapter found (cdc_ether,
+# cdc_ncm, r8152, rndis_host), or return 1 if none is present.
+usb_eth_iface() {
+	for _d in /sys/class/net/*/device/driver; do
+		case "$(readlink "$_d" 2>/dev/null)" in
+		*/cdc_ether|*/cdc_ncm|*/r8152|*/rndis_host)
+			basename "$(dirname "$(dirname "$_d")")"
+			return 0
+			;;
+		esac
+	done
+	return 1
+}
+
 # Dual mode: a camera with a cable port and a configured WiFi keeps both up and
 # prefers the cable. eth0 gets DHCP whenever it has a link, and wlan0 joins as
 # well, its routes ranked behind (default.script's metric). The cable was
@@ -28,20 +42,6 @@ set_wireless() {
 	path=/etc/wireless
 	if $path/usb "$dev" || $path/sdio "$dev"; then
 		[ -n "$mac" ] && ip link set dev wlan0 address "$mac"
-		# A radio with no network to join is not a way in yet -- S97qrscan
-		# waits for credentials on exactly such a camera, and brings wlan0 up
-		# itself to try the ones it is shown -- so until there is a network
-		# the wired port keeps DHCP. A device profile that set wlandev on
-		# first boot otherwise left a camera on Ethernet at 192.168.2.10,
-		# unreachable from the network it was plugged into. wlan0 gets no
-		# DHCP of its own meanwhile, as qrscan's restore does not either: with
-		# no server on either side, both would take udhcpc's leasefail
-		# address, and the camera would answer on one subnet from two ports.
-		if [ -z "$(fw_printenv -n wlanssid 2>/dev/null)" ]; then
-			[ -e /sys/class/net/eth0 ] && ifup eth0
-			ifup ap0
-			return 0
-		fi
 		if dual; then
 			start_dual wlan0
 			return 0
@@ -285,8 +285,26 @@ start() {
 	echo "Starting network..."
 	rm -f "$FALLBACK" "$ROUTES.4" "$ROUTES.6"
 	ifup lo
-	if [ -n "$dev" ]; then
+	ssid=$(fw_printenv -n wlanssid 2>/dev/null)
+	pass=$(fw_printenv -n wlanpass 2>/dev/null)
+	if [ -n "$dev" ] && [ -n "$ssid" ] && [ -n "$pass" ]; then
+		# All three WiFi credentials present: join the network.
 		set_wireless
+	elif usb_eth=$(usb_eth_iface); then
+		# Normalize to eth0 regardless of what name the kernel assigned
+		# (cdc_ether gives eth%d on cold boot, usb%d on warm reboot).
+		if [ "$usb_eth" != "eth0" ]; then
+			ip link set "$usb_eth" name eth0
+			usb_eth=eth0
+		fi
+		ifup "$usb_eth"
+	elif [ -n "$dev" ]; then
+		# wlandev set but no credentials: start AP for first-time setup.
+		path=/etc/wireless
+		if $path/usb "$dev" || $path/sdio "$dev"; then
+			[ -n "$mac" ] && ip link set dev wlan0 address "$mac"
+		fi
+		ifup ap0
 	else
 		ifup eth0
 	fi
